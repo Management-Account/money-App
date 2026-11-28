@@ -6,7 +6,7 @@ import { institutionOf, badgeHTML, COUNTRIES } from './institutions.js';
 import {
   SCHEMA_VERSION, uid, todayStr, monthKey, shiftMonth, toMinor, fromMinor, formatMoney, createState, live, upsert, remove,
   mergeState, sanitizeState, summarize, toCSV, importCSV, isValidDate, monthsEnding, addDays, daysBetween, unitFor, rangeSeries, balanceBeforeDate, categoryTotalsRange, validLogo,
-  toMinorSigned, liveAccounts, fallbackAccountId, accountIdOf, accountSummaries, removeAccount, FEE_CAT, FEE_NAME, isTransferTx, transferLegs, netWorthSeries,
+  toMinorSigned, flow, liveAccounts, fallbackAccountId, accountIdOf, accountSummaries, removeAccount, FEE_CAT, FEE_NAME, isTransferTx, transferLegs, netWorthSeries,
   debtPaid, debtRemaining, debtSettled, debtTotals, addDebtPayment, removeDebtPayment, removeDebt, paymentOfTx, linkDebtTransactions,
   runAutoRecurring, dueItems, payRecurring, skipRecurring, removeRecurring, nextDate, occurrenceDate,
 } from './store.js';
@@ -709,9 +709,16 @@ function txListBlock() {
   const shown = all.slice(0, ui.txLimit);
   let html = `<p class="hint txcount">${all.length === total ? `${total} transaction${total === 1 ? '' : 's'}` : `${all.length} of ${total} transactions`}</p><div class="list">`;
   let last = '';
+  const dayTot = new Map();
+  for (const t of all) {
+    const f = flow(t), d = dayTot.get(t.date) || { income: 0, expense: 0 };
+    d.income += f.income; d.expense += f.expense;
+    dayTot.set(t.date, d);
+  }
   for (const t of shown) {
     if (t.date !== last) {
-      html += `<div class="day">${esc(dayLabel(t.date))}</div>`;
+      const d = dayTot.get(t.date);
+      html += `<div class="day"><span>${esc(dayLabel(t.date))}</span><span class="day-tot">${d.income ? `<b class="income">+${esc(money(d.income))}</b>` : ''}${d.expense ? `<b class="expense">\u2212${esc(money(d.expense))}</b>` : ''}</span></div>`;
       last = t.date;
     }
     html += txRow(t, multi);

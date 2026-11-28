@@ -1176,3 +1176,7 @@ button.fam-row:hover, .fam-row[aria-current="true"] { border-color: var(--accent
 .notify-card > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .notify-card small { color: var(--muted); }
 .row2 { display: grid; grid-template-columns: 1fr 90px; gap: 10px; }
+
+.day { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.day-tot { display: flex; gap: 12px; letter-spacing: 0; text-transform: none; font-size: .8rem; flex-wrap: wrap; justify-content: flex-end; }
+.day-tot b { font-weight: 650; white-space: nowrap; }
