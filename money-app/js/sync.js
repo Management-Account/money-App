@@ -256,7 +256,16 @@ const toRec = (r) => ({
   start_date: r.start, seq: r.seq || 0, end_date: r.endDate || '', mode: r.mode || 'manual', remind: r.remind ?? 3, note: r.note || '', active: r.active !== false,
   updated_at: r.updatedAt || 0, deleted: !!r.deleted,
 });
+const fromGoal = (r) => ({
+  id: r.id, name: r.name, target: Number(r.target) || 0, start: r.start_date || '', end: r.end_date || '', note: r.note || '',
+  contributions: Array.isArray(r.contributions) ? r.contributions : [], updatedAt: Number(r.updated_at) || 0, ...(r.deleted ? { deleted: true } : {}),
+});
+const toGoal = (g) => ({
+  id: g.id, name: g.name, target: g.target, start_date: g.start, end_date: g.end, note: g.note || '', contributions: g.contributions || [],
+  updated_at: g.updatedAt || 0, deleted: !!g.deleted,
+});
 export const recurringTableMissing = { value: false };
+export const goalsTableMissing = { value: false };
 
 // Older projects may not have the debts table yet: sync everything else and report it instead of failing.
 export const debtsTableMissing = { value: false };
@@ -292,7 +301,7 @@ export async function syncFamily(profiles) {
 // Remove a deleted profile's rows from the account (best effort; the profile itself stays as a deleted marker).
 export async function purgeProfileData(pid) {
   if (!scoped()) return;
-  for (const t of ['transactions', 'accounts', 'categories', 'debts', 'recurring', 'settings']) {
+  for (const t of ['transactions', 'accounts', 'categories', 'debts', 'recurring', 'goals', 'settings']) {
     try { await rest(`${t}?profile_id=eq.${enc(pid)}`, { method: 'DELETE' }); } catch (e) { if (e instanceof NetworkError) throw e; }
   }
 }
@@ -314,19 +323,22 @@ async function push(table, rows, pid) {
 // whatever is newer locally, and return the merged state.
 export async function syncNow(state, pid = 'main') {
   if (familyMode.value === 'legacy' && pid !== 'main') return state; // older schema: only the first profile is saved to the account
-  const [rc, ra, rt, rs, rd, rr] = await Promise.all([
+  const [rc, ra, rt, rs, rd, rr, rg] = await Promise.all([
     fetchAll('categories', pid), fetchAll('accounts', pid), fetchAll('transactions', pid), rest(`settings?select=*${scoped() ? `&profile_id=eq.${enc(pid)}` : ''}`),
     fetchAll('debts', pid).catch((e) => { if (isMissingTable(e)) return null; throw e; }),
     fetchAll('recurring', pid).catch((e) => { if (isMissingTable(e, 'recurring')) return null; throw e; }),
+    fetchAll('goals', pid).catch((e) => { if (isMissingTable(e, 'goals')) return null; throw e; }),
   ]);
   debtsTableMissing.value = rd === null;
   recurringTableMissing.value = rr === null;
+  goalsTableMissing.value = rg === null;
   const remote = {
     categories: rc.map(fromCat),
     accounts: ra.map(fromAcc),
     transactions: rt.map(fromTx),
     debts: (rd || []).map(fromDebt),
     recurring: (rr || []).map(fromRec),
+    goals: (rg || []).map(fromGoal),
     settings: rs[0] ? { currency: rs[0].currency, theme: rs[0].theme || undefined, graph: rs[0].graph || undefined, balance: rs[0].balance_style || undefined, accountList: rs[0].accounts_list || undefined, nav: rs[0].nav_style || undefined, intro: rs[0].intro_style || undefined, name: rs[0].display_name ?? undefined, avatar: rs[0].avatar ?? undefined, updatedAt: Number(rs[0].updated_at) || 0 } : undefined,
   };
   const merged = mergeState(state, remote);
@@ -338,6 +350,7 @@ export async function syncNow(state, pid = 'main') {
   await push('categories', newer(merged.categories, remote.categories).map(toCat), pid);
   await push('accounts', newer(merged.accounts, remote.accounts).map(toAcc), pid);
   await push('transactions', newer(merged.transactions, remote.transactions).map(toTx), pid);
+  if (rg !== null) await push('goals', newer(merged.goals, remote.goals).map(toGoal), pid);
   if (rr !== null) await push('recurring', newer(merged.recurring, remote.recurring).map(toRec), pid);
   if (rd !== null) await push('debts', newer(merged.debts, remote.debts).map(toDebt), pid);
   if (merged.settings.updatedAt > (remote.settings?.updatedAt ?? 0)) {

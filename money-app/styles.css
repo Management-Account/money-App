@@ -1180,3 +1180,38 @@ button.fam-row:hover, .fam-row[aria-current="true"] { border-color: var(--accent
 .day { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .day-tot { display: flex; gap: 12px; letter-spacing: 0; text-transform: none; font-size: .8rem; flex-wrap: wrap; justify-content: flex-end; }
 .day-tot b { font-weight: 650; white-space: nowrap; }
+
+/* ---------- saving goals ---------- */
+.goals { display: grid; gap: 14px; }
+.goal-hero { padding: 18px; }
+.goal-hero .label { color: var(--muted); font-size: .85rem; }
+.goal-hero .hero-value { font-size: 2rem; font-weight: 800; margin: 4px 0 10px; overflow-wrap: anywhere; }
+.goal-split { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--muted); font-size: .85rem; }
+.goal-split b { color: var(--text); font-weight: 650; margin-left: 4px; }
+.goal { padding: 16px; }
+.goal-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.goal-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.goal-who b { font-size: 1.05rem; overflow-wrap: anywhere; }
+.goal-who small { color: var(--muted); font-size: .8rem; }
+.goal-chip { flex: none; cursor: default; font-size: .75rem; padding: 4px 10px; }
+.goal-chip.expense { color: var(--expense); }
+.goal-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-top: 14px; }
+.goal-big b { font-size: 1.4rem; }
+.goal-big span { color: var(--muted); font-size: .88rem; }
+.goal-big em { margin-left: auto; font-style: normal; font-weight: 700; }
+.goal-bar { margin: 8px 0 14px; height: 11px; }
+.goal-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.goal-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.goal-stat small { color: var(--muted); font-size: .76rem; }
+.goal-stat b { font-size: .95rem; overflow-wrap: anywhere; }
+.goal-stat b.expense { color: var(--expense); }
+.goal-stat b.income { color: var(--income); }
+.goal-today { margin-top: 14px; padding: 10px 12px; border-radius: 12px; background: rgb(var(--ov) / .06); font-size: .92rem; }
+.goal-today.ok { color: var(--income); }
+.goal-today.bad { color: var(--expense); }
+.goal-today small { color: var(--muted); }
+.goal-btns { margin-top: 12px; flex-wrap: wrap; }
+.goal-preview { padding: 10px 12px; border-radius: 12px; background: rgb(var(--ov) / .06); font-size: .9rem; color: var(--muted); margin: 4px 0; }
+.goal-preview b { color: var(--text); }
+.goal .debt-hist li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.goal .debt-hist li span { flex: 1; min-width: 0; }

@@ -8,12 +8,13 @@ import {
   mergeState, sanitizeState, summarize, toCSV, importCSV, isValidDate, monthsEnding, addDays, daysBetween, unitFor, rangeSeries, balanceBeforeDate, categoryTotalsRange, validLogo,
   toMinorSigned, flow, liveAccounts, fallbackAccountId, accountIdOf, accountSummaries, removeAccount, FEE_CAT, FEE_NAME, isTransferTx, transferLegs, netWorthSeries,
   debtPaid, debtRemaining, debtSettled, debtTotals, addDebtPayment, removeDebtPayment, removeDebt, paymentOfTx, linkDebtTransactions,
+  goalPlan, goalSaved, goalRemaining, goalPct, goalAssigned, addGoalContribution, removeGoalContribution, removeGoal,
   runAutoRecurring, dueItems, payRecurring, skipRecurring, removeRecurring, nextDate, occurrenceDate,
 } from './store.js';
 import { getCurrencies } from './currencies.js';
 import { columnChart, lineChart, rankedBars, ringGauge, donutChart, attachTips, hideTip } from './charts.js';
 import {
-  cloudEnabled, AuthError, NetworkError, getSession, getOwner, setOwner, signUp, signIn, signOut, setPassword, syncNow, debtsTableMissing, recurringTableMissing, syncFamily, purgeProfileData, familyMode,
+  cloudEnabled, AuthError, NetworkError, getSession, getOwner, setOwner, signUp, signIn, signOut, setPassword, syncNow, debtsTableMissing, recurringTableMissing, goalsTableMissing, syncFamily, purgeProfileData, familyMode,
   USERNAME_RE, normalizeUsername, displayName,
 } from './sync.js';
 
@@ -38,6 +39,7 @@ function load(pid = family.active) {
         s.settings = { currency: 'EGP', updatedAt: 0, ...s.settings };
         if (!Array.isArray(s.accounts)) s.accounts = createState().accounts; // saved before accounts existed
         if (!Array.isArray(s.debts)) s.debts = []; // saved before debts existed
+        if (!Array.isArray(s.goals)) s.goals = [];
         if (!Array.isArray(s.recurring)) s.recurring = []; // saved before bills existed
         return linkDebtTransactions(s);
       }
@@ -128,7 +130,7 @@ function syncText() {
   if (inflight) return 'Syncing…';
   if (syncInfo.error === 'offline') return 'Offline. Your changes will sync when you reconnect.';
   if (syncInfo.error) return `Sync problem: ${syncInfo.error}`;
-  if (debtsTableMissing.value || recurringTableMissing.value) return `Synced, but ${debtsTableMissing.value ? 'debts' : 'bills'} are not syncing yet: run the updated supabase/schema.sql once (see README).`;
+  if (debtsTableMissing.value || recurringTableMissing.value || goalsTableMissing.value) return `Synced, but ${debtsTableMissing.value ? 'debts' : recurringTableMissing.value ? 'bills' : 'goals'} are not syncing yet: run the updated supabase/schema.sql once (see README).`;
   if (syncInfo.lastAt) return `Synced at ${new Date(syncInfo.lastAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   return '';
 }
@@ -206,6 +208,7 @@ const ICONS = {
   bell: svg('<path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>'),
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'),
   signout: svg('<path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4"/><path d="M16 8l4 4-4 4M20 12H9"/>'),
+  goals: svg('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/>'),
   bills: svg('<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/><path d="M9 15l2 2 4-4"/>'),
   debts: svg('<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'),
   family: svg('<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.5 0 4 1.8 4 4"/>'),
@@ -221,6 +224,7 @@ const TABS = [
   ['wallets', 'Accounts', 'Accounts'],
   ['debts', 'Debts', 'Debts'],
   ['bills', 'Bills', 'Bills'],
+  ['goals', 'Goals', 'Goals'],
   ['insights', 'Insights', 'Insights'],
   ['categories', 'Budgets', 'Budgets'],
 ];
@@ -802,7 +806,7 @@ function budgetAlerts(s) {
 }
 
 function topbarHTML(s) {
-  const n = budgetAlerts(s).length + dueItems(state).length;
+  const n = budgetAlerts(s).length + dueItems(state).length + goalDue().length;
   return `<header class="topbar">
     <div class="greet"><h1>Dashboard</h1><p>Welcome back, ${esc(profName())} \u{1F44B}</p></div>
     <label class="search">${ICONS.search}<input id="topsearch" type="search" placeholder="Search transactions" aria-label="Search transactions" value="${esc(ui.q)}"></label>
@@ -1120,15 +1124,18 @@ function viewProfile() {
 function openBellDialog() {
   const list = budgetAlerts(summarize(state, monthKey(todayStr())));
   const bills = dueItems(state);
+  const gd = goalDue();
   const billLi = (i) => {
     const r = i.rec, auto = r.mode === 'auto', inc = r.kind === 'income';
     const when = i.days < 0 ? `was due ${-i.days} day${i.days === -1 ? '' : 's'} ago` : i.days === 0 ? 'is due today' : i.days === 1 ? 'is due tomorrow' : `is due in ${i.days} days`;
     return `<li class="${i.status === 'overdue' ? 'over' : 'near'}"><strong>${esc(r.title)}</strong><br>Reminder: ${esc(r.title)} (${esc(money(r.amount))}) ${when}${auto ? `. It will be ${inc ? 'deposited into' : 'taken from'} ${esc(accNameOf(r.accountId) || 'your account')} automatically.` : '.'}</li>`;
   };
   openDialog(`<form><h3>Notifications</h3>
+    ${gd.length ? `<ul class="alert-list">${gd.map((x) => `<li class="near"><strong>${esc(x.g.name)}</strong><br>Reminder: save ${esc(money(x.p.dueToday))} towards "${esc(x.g.name)}" today.</li>`).join('')}</ul>` : ''}
+    ${gd.length ? `<ul class="alert-list">${gd.map((x) => `<li class="near"><strong>${esc(x.g.name)}</strong><br>Reminder: save ${esc(money(x.p.dueToday))} towards "${esc(x.g.name)}" today.</li>`).join('')}</ul>` : ''}
     ${bills.length ? `<ul class="alert-list">${bills.map(billLi).join('')}</ul>` : ''}
     ${list.length ? `<ul class="alert-list">${list.map((a) => `<li class="${a.over ? 'over' : 'near'}"><strong>${esc(a.name)}</strong><br>${a.over ? 'Over budget' : 'Close to budget'}: ${esc(a.text)}</li>`).join('')}</ul>` : ''}
-    ${!list.length && !bills.length ? '<p class="hint">Nothing needs your attention: no bills due soon and you are within every budget.</p>' : ''}
+    ${!list.length && !bills.length && !gd.length ? '<p class="hint">Nothing needs your attention: no bills due soon, no savings due today and you are within every budget.</p>' : ''}
     <div class="error" role="alert"></div>
     <div class="actions"><span class="spacer"></span><button type="button" class="btn primary" data-close>Close</button></div></form>`, { onSubmit() {} });
 }
@@ -1799,7 +1806,7 @@ function render() {
   }
   renderNav();
   mountNavFx();
-  const views = { home: viewHome, transactions: viewTransactions, wallets: viewWallets, debts: viewDebts, bills: viewBills, insights: viewInsights, categories: viewCategories, themes: viewThemes, settings: viewSettings, profile: viewProfile };
+  const views = { home: viewHome, transactions: viewTransactions, wallets: viewWallets, debts: viewDebts, bills: viewBills, goals: viewGoals, insights: viewInsights, categories: viewCategories, themes: viewThemes, settings: viewSettings, profile: viewProfile };
   $('#main').innerHTML = views[ui.tab]();
   $('#main').classList.toggle('wide', ui.tab === 'home');
   drawHome();
@@ -2050,6 +2057,157 @@ function openPayBillDialog(id) {
         setState(payRecurring(state, r.id, { accountId, amount, date }));
         checkReminders();
         toast(inc ? 'Received' : 'Paid');
+      },
+    },
+  );
+}
+
+// ---------- saving goals ----------
+
+const GOAL_STATUS = { done: ['Goal reached', 'income'], ahead: ['Ahead of plan', 'income'], ontrack: ['On track', ''], behind: ['Behind plan', 'expense'], upcoming: ['Starts soon', ''], ended: ['Time is up', 'expense'] };
+
+function goalDue() {
+  return live(state.goals || []).map((g) => ({ g, p: goalPlan(g) })).filter((x) => x.p.dueToday > 0);
+}
+
+function goalCard(g) {
+  const p = goalPlan(g);
+  const pct = goalPct(g);
+  const [stLabel, stCls] = GOAL_STATUS[p.status];
+  const fmt = (d) => fmtDay(d, { day: 'numeric', month: 'short', year: 'numeric' });
+  const hist = g.contributions.slice().sort((a, b) => b.date.localeCompare(a.date));
+  const stat = (k, v, cls = '') => `<div class="goal-stat"><small>${k}</small><b class="${cls}">${esc(v)}</b></div>`;
+  const diffTxt = p.status === 'upcoming' ? 'Not started' : p.diff === 0 ? 'Exactly on plan' : p.diff > 0 ? `${money(p.diff)} ahead` : `${money(-p.diff)} behind`;
+  return `<article class="card goal ${p.status === 'done' ? 'done' : ''}" aria-label="${esc(g.name)}">
+    <div class="goal-top">
+      <div class="goal-who"><b>${esc(g.name)}</b><small>${esc(fmt(g.start))} → ${esc(fmt(g.end))} · ${p.days} day${p.days === 1 ? '' : 's'}</small>${g.note ? `<small>${esc(g.note)}</small>` : ''}</div>
+      <span class="chip ${stCls === 'income' ? 'on' : ''} goal-chip ${stCls}">${esc(stLabel)}</span>
+    </div>
+    <div class="goal-big"><b>${esc(money(p.saved))}</b><span>of ${esc(money(g.target))}</span><em>${pct}%</em></div>
+    <div class="bar goal-bar" style="--c:${p.status === 'behind' || p.status === 'ended' ? 'var(--expense)' : 'var(--income)'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(g.name)}: ${pct}% saved"><span style="width:${pct}%"></span></div>
+    <div class="goal-stats">
+      ${stat('Daily payment', money(p.daily))}
+      ${stat('Remaining', money(p.remaining))}
+      ${stat('Days left', p.status === 'upcoming' ? `${p.days} (starts ${fmtDay(g.start, { day: 'numeric', month: 'short' })})` : String(p.daysLeft))}
+      ${stat('Plan so far', diffTxt, p.diff < 0 && p.status !== 'upcoming' ? 'expense' : p.diff > 0 ? 'income' : '')}
+      ${stat('Should have by today', money(p.shouldHave))}
+      ${stat('Needed per day now', p.remaining ? money(p.perDayNow) : '—')}
+    </div>
+    ${p.status === 'done' ? '<div class="goal-today ok">You reached this goal. Well done!</div>'
+      : p.dueToday > 0 ? `<div class="goal-today">Today you should save <b>${esc(money(p.dueToday))}</b>${p.dueToday > p.daily ? ` <small>(includes ${esc(money(p.dueToday - p.daily))} you missed)</small>` : ''}</div>`
+      : p.status === 'ended' ? '<div class="goal-today bad">The end date has passed. You can still add money or edit the dates.</div>'
+      : p.status === 'upcoming' ? '' : '<div class="goal-today ok">Today’s saving is done.</div>'}
+    <div class="btns goal-btns">
+      ${p.remaining ? `<button class="btn primary" data-action="goal-add" data-id="${esc(g.id)}"${p.dueToday ? ` data-amt="${p.dueToday}"` : ''}>${p.dueToday ? `Add today’s ${esc(money(p.dueToday))}` : 'Add money'}</button>` : ''}
+      ${p.remaining && p.dueToday ? `<button class="btn" data-action="goal-add" data-id="${esc(g.id)}">Other amount</button>` : ''}
+      <button class="btn" data-action="goal-edit" data-id="${esc(g.id)}">Edit</button>
+    </div>
+    ${hist.length ? `<details class="debt-hist"><summary>${hist.length} payment${hist.length === 1 ? '' : 's'}</summary><ul>${hist.map((c) => `<li><span>${esc(fmtDay(c.date, { day: 'numeric', month: 'short', year: 'numeric' }))}${c.note ? ` · ${esc(c.note)}` : ''}</span><b>${esc(money(c.amount))}</b><button class="link" data-action="goal-undo" data-id="${esc(g.id)}" data-cid="${esc(c.id)}" aria-label="Remove this payment">Remove</button></li>`).join('')}</ul></details>` : ''}
+  </article>`;
+}
+
+function viewGoals() {
+  const w = accountSummaries(state);
+  const assigned = goalAssigned(state);
+  const free = w.total - assigned;
+  const goals = live(state.goals || []);
+  const sorted = goals.slice().sort((a, b) => Number(goalRemaining(a) === 0) - Number(goalRemaining(b) === 0) || a.end.localeCompare(b.end));
+  const target = goals.reduce((n, g) => n + g.target, 0);
+  const overall = target ? Math.floor((assigned * 100) / target) : 0;
+  const tile = (label, value, sub, cls) => `<div class="card tile"><div class="label">${label}</div><div class="value ${cls}">${esc(value)}</div><div class="sub">${esc(sub)}</div></div>`;
+  return `<h1>Savings goals</h1>
+    <section class="card goal-hero" aria-label="Balance after goals">
+      <div class="label">Total balance after assigned money</div>
+      <div class="hero-value ${free < 0 ? 'expense' : ''}">${esc(money(free))}</div>
+      <div class="goal-split"><span>Total balance <b>${esc(money(w.total))}</b></span><span>Assigned to goals <b>${esc(money(assigned))}</b></span></div>
+    </section>
+    <div class="tiles two" style="margin-top:14px">
+      ${tile('Saved so far', money(assigned), target ? `of ${money(target)} in ${goals.length} goal${goals.length === 1 ? '' : 's'}` : 'no goals yet', assigned ? 'income' : '')}
+      ${tile('Achieved', `${overall}%`, `${goals.filter((g) => goalRemaining(g) === 0).length} of ${goals.length} reached`, '')}
+    </div>
+    <div class="btns" style="margin:14px 0"><button class="btn primary" data-action="goal-new">New goal</button></div>
+    ${sorted.length ? `<div class="goals">${sorted.map(goalCard).join('')}</div>` : '<div class="card empty">No goals yet. Tap "New goal", set the amount and the start and end dates, and the app splits it into a daily payment.</div>'}
+    <p class="hint">Money you add to a goal is set aside: it is taken off the balance at the top but stays in your accounts, so nothing moves between them. Remove a payment to free the money again.</p>`;
+}
+
+function openGoalDialog(id) {
+  const ex = id ? live(state.goals || []).find((g) => g.id === id) : null;
+  const g = ex || { id: uid(), name: '', target: 0, start: todayStr(), end: '', note: '', contributions: [] };
+  const saved = goalSaved(g);
+  openDialog(
+    `<form>
+      <h3>${ex ? 'Edit goal' : 'New saving goal'}</h3>
+      <div class="field"><label for="g-name">What are you saving for?</label><input type="text" id="g-name" name="name" maxlength="60" autocomplete="off" placeholder="New phone, trip, emergency fund" value="${esc(g.name)}"></div>
+      <div class="field"><label for="g-target">Amount to save</label><input type="text" id="g-target" name="target" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${ex ? esc(fromMinor(g.target)) : ''}">${saved ? `<span class="hint">Already ${esc(money(saved))} saved. The amount cannot go below that.</span>` : ''}</div>
+      <div class="field"><label for="g-start">Start date</label><input type="date" id="g-start" name="start" value="${esc(g.start)}"></div>
+      <div class="field"><label for="g-end">End date</label><input type="date" id="g-end" name="end" value="${esc(g.end)}"></div>
+      <div class="goal-preview" id="g-prev" aria-live="polite"></div>
+      <div class="field"><label for="g-note">Note (optional)</label><input type="text" id="g-note" name="note" maxlength="140" autocomplete="off" value="${esc(g.note)}"></div>
+      <div class="error" role="alert"></div>
+      <div class="actions">${ex ? '<button type="button" class="btn danger" data-delete>Delete</button>' : ''}<span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div>
+    </form>`,
+    {
+      confirmText: `Delete "${g.name}"? The ${saved ? money(saved) + ' ' : ''}set aside goes back to your free balance.`,
+      onOpen(form) {
+        const upd = () => {
+          const t = toMinor(form.target.value || ''), a = form.start.value, b = form.end.value;
+          const el = form.querySelector('#g-prev');
+          if (Number.isFinite(t) && t > 0 && isValidDate(a) && isValidDate(b) && b >= a) {
+            const days = daysBetween(a, b) + 1;
+            el.innerHTML = `<b>${esc(money(Math.ceil(t / days)))}</b> a day for ${days} day${days === 1 ? '' : 's'}`;
+          } else el.textContent = 'Set the amount and both dates to see your daily payment.';
+        };
+        form.addEventListener('input', upd);
+        upd();
+      },
+      onSubmit(fd) {
+        const name = (fd.get('name') || '').trim();
+        if (!name) return 'Give your goal a name.';
+        const target = toMinor(fd.get('target') || '');
+        if (!Number.isFinite(target) || target <= 0) return 'Enter the amount you want to save.';
+        if (target < saved) return `You already saved ${money(saved)}, so the amount cannot be lower.`;
+        const start = fd.get('start'), end = fd.get('end');
+        if (!isValidDate(start) || !isValidDate(end)) return 'Pick both a start date and an end date.';
+        if (end < start) return 'The end date must be on or after the start date.';
+        state = { ...state, goals: upsert(state.goals || [], { ...g, name, target, start, end, note: (fd.get('note') || '').trim() }) };
+        save(); render(); scheduleSync();
+        toast('Saved');
+      },
+      onDelete() {
+        setState(removeGoal(state, g.id));
+        toast('Deleted');
+      },
+    },
+  );
+}
+
+function openGoalAddDialog(id, suggested) {
+  const g = live(state.goals || []).find((x) => x.id === id);
+  if (!g) return;
+  const p = goalPlan(g);
+  if (!p.remaining) return;
+  const free = accountSummaries(state).total - goalAssigned(state);
+  const amt = Math.min(suggested || p.dueToday || p.daily, p.remaining);
+  openDialog(
+    `<form>
+      <h3>Add to ${esc(g.name)}</h3>
+      <p class="hint" style="margin-top:0">${esc(money(p.remaining))} left to save · ${esc(money(free))} free to assign</p>
+      <div class="field"><label for="ga-amt">Amount</label><input type="text" id="ga-amt" name="amount" inputmode="decimal" autocomplete="off" value="${esc(fromMinor(amt))}"></div>
+      <div class="field"><label for="ga-date">Date</label><input type="date" id="ga-date" name="date" value="${esc(todayStr())}"></div>
+      <div class="field"><label for="ga-note">Note (optional)</label><input type="text" id="ga-note" name="note" maxlength="100" autocomplete="off"></div>
+      <div class="error" role="alert"></div>
+      <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Add</button></div>
+    </form>`,
+    {
+      onSubmit(fd) {
+        const amount = toMinor(fd.get('amount') || '');
+        if (!Number.isFinite(amount) || amount <= 0) return 'Enter an amount.';
+        if (amount > p.remaining) return `Only ${money(p.remaining)} is left to reach this goal.`;
+        if (amount > free) return `You only have ${money(Math.max(0, free))} free to set aside.`;
+        const date = fd.get('date');
+        if (!isValidDate(date)) return 'Pick a valid date.';
+        setState(addGoalContribution(state, id, { amount, date, note: (fd.get('note') || '').trim() }));
+        toast(goalRemaining(live(state.goals).find((x) => x.id === id)) === 0 ? 'Goal reached!' : 'Added');
       },
     },
   );
@@ -2763,6 +2921,18 @@ document.addEventListener('click', async (e) => {
     case 'more':
       ui.txLimit += 50;
       $('#txlist').innerHTML = txListBlock();
+      break;
+    case 'goal-new':
+      openGoalDialog('');
+      break;
+    case 'goal-edit':
+      openGoalDialog(id);
+      break;
+    case 'goal-add':
+      openGoalAddDialog(id, Number(el.dataset.amt) || 0);
+      break;
+    case 'goal-undo':
+      if (confirm('Remove this payment? The money goes back to your free balance.')) setState(removeGoalContribution(state, id, el.dataset.cid));
       break;
     case 'add-bill':
       openRecurringDialog('', el.dataset.kind === 'income' ? 'income' : 'expense');

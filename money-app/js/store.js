@@ -126,6 +126,7 @@ export function createState() {
     transactions: [],
     debts: [],
     recurring: [],
+    goals: [],
   };
 }
 
@@ -169,6 +170,7 @@ export function mergeState(local, remote) {
     transactions: mergeCollections(local.transactions, remote.transactions),
     debts: mergeCollections(local.debts || [], remote.debts || []),
     recurring: mergeCollections(local.recurring || [], remote.recurring || []),
+    goals: mergeCollections(local.goals || [], remote.goals || []),
   };
 }
 
@@ -243,6 +245,7 @@ export function sanitizeState(obj) {
     }));
   const debts = (Array.isArray(obj.debts) ? obj.debts : []).map(cleanDebt).filter(Boolean);
   const recurring = (Array.isArray(obj.recurring) ? obj.recurring : []).map(cleanRecurring).filter(Boolean);
+  const goals = (Array.isArray(obj.goals) ? obj.goals : []).map(cleanGoal).filter(Boolean);
   const cur = typeof obj.settings?.currency === 'string' ? obj.settings.currency.toUpperCase() : '';
   const currency = /^[A-Z]{3}$/.test(cur) ? cur : 'EGP';
   const updatedAt = Number.isFinite(obj.settings?.updatedAt) ? obj.settings.updatedAt : 0;
@@ -254,7 +257,7 @@ export function sanitizeState(obj) {
   const theme = isTheme(obj.settings?.theme) ? obj.settings.theme : DEFAULT_THEME;
   const name = typeof obj.settings?.name === 'string' ? obj.settings.name.trim().slice(0, 40) : '';
   const avatar = validLogo(obj.settings?.avatar);
-  return { version: SCHEMA_VERSION, settings: { currency, theme, graph, balance, accountList, nav, intro, name, avatar, updatedAt }, categories, accounts, transactions, debts, recurring };
+  return { version: SCHEMA_VERSION, settings: { currency, theme, graph, balance, accountList, nav, intro, name, avatar, updatedAt }, categories, accounts, transactions, debts, recurring, goals };
 }
 
 // ---------- debts ----------
@@ -605,6 +608,72 @@ export function skipRecurring(state, recId) {
 
 export function removeRecurring(state, recId) {
   return { ...state, recurring: remove(state.recurring || [], recId) };
+}
+
+// ---------- saving goals ----------
+
+export function cleanGoal(g) {
+  if (!g || !UUIDISH(g.id)) return null;
+  if (!Number.isSafeInteger(g.target) || g.target <= 0) return null;
+  const name = typeof g.name === 'string' ? g.name.trim().slice(0, 60) : '';
+  if (!name || !isValidDate(g.start) || !isValidDate(g.end) || g.end < g.start) return null;
+  const contributions = (Array.isArray(g.contributions) ? g.contributions : [])
+    .filter((c) => c && Number.isSafeInteger(c.amount) && c.amount > 0 && isValidDate(c.date))
+    .map((c) => ({ id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : uid(), date: c.date, amount: c.amount, note: typeof c.note === 'string' ? c.note.slice(0, 120) : '' }));
+  return {
+    id: g.id, name, target: g.target, start: g.start, end: g.end,
+    note: typeof g.note === 'string' ? g.note.slice(0, 200) : '',
+    contributions,
+    updatedAt: Number.isFinite(g.updatedAt) ? g.updatedAt : 0,
+    ...(g.deleted ? { deleted: true } : {}),
+  };
+}
+
+export const goalSaved = (g) => (g.contributions || []).reduce((n, c) => n + c.amount, 0);
+export const goalRemaining = (g) => Math.max(0, g.target - goalSaved(g));
+export const goalPct = (g) => Math.min(100, Math.floor((goalSaved(g) * 100) / g.target));
+export const goalAssigned = (state) => live(state.goals || []).reduce((n, g) => n + goalSaved(g), 0);
+
+// The plan: the target split evenly over every day from start to end (both included).
+export function goalPlan(g, today = todayStr()) {
+  const days = daysBetween(g.start, g.end) + 1;
+  const daily = Math.ceil(g.target / days);
+  const saved = goalSaved(g), remaining = goalRemaining(g);
+  const started = today >= g.start;
+  const elapsed = !started ? 0 : Math.min(days, daysBetween(g.start, today) + 1); // days that should have been paid, today included
+  const daysLeft = today > g.end ? 0 : Math.max(0, daysBetween(today < g.start ? g.start : today, g.end) + 1);
+  const shouldHave = Math.min(g.target, daily * elapsed);
+  const dueToday = remaining > 0 && started && today <= g.end ? Math.min(remaining, Math.max(0, shouldHave - saved)) : 0;
+  const paidToday = (g.contributions || []).filter((c) => c.date === today).reduce((n, c) => n + c.amount, 0);
+  const diff = saved - shouldHave; // + ahead, - behind
+  let status = 'ontrack';
+  if (remaining === 0) status = 'done';
+  else if (!started) status = 'upcoming';
+  else if (today > g.end) status = 'ended';
+  else if (diff < 0 && dueToday > daily) status = 'behind';
+  else if (diff >= daily) status = 'ahead';
+  return {
+    days, daily, saved, remaining, elapsed, daysLeft, shouldHave, dueToday, paidToday, diff, status,
+    perDayNow: daysLeft > 0 ? Math.ceil(remaining / daysLeft) : remaining,
+  };
+}
+
+export function addGoalContribution(state, goalId, c) {
+  const g = (state.goals || []).find((x) => x.id === goalId && !x.deleted);
+  if (!g || !Number.isSafeInteger(c.amount) || c.amount <= 0 || !isValidDate(c.date)) return state;
+  const amount = Math.min(c.amount, goalRemaining(g));
+  if (amount <= 0) return state;
+  return { ...state, goals: upsert(state.goals, { ...g, contributions: [...g.contributions, { id: uid(), date: c.date, amount, note: (c.note || '').slice(0, 120) }] }) };
+}
+
+export function removeGoalContribution(state, goalId, contributionId) {
+  const g = (state.goals || []).find((x) => x.id === goalId && !x.deleted);
+  if (!g) return state;
+  return { ...state, goals: upsert(state.goals, { ...g, contributions: g.contributions.filter((c) => c.id !== contributionId) }) };
+}
+
+export function removeGoal(state, goalId) {
+  return { ...state, goals: remove(state.goals || [], goalId) };
 }
 
 // ---------- wallets (accounts) ----------

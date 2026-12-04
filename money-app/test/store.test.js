@@ -774,3 +774,56 @@ test('recurring survives sanitize and rejects bad records', () => {
   assert.equal(cleanRec({ ...mkRec(), amount: 0 }), null);
   assert.equal(cleanRec({ ...mkRec(), freq: 'daily' }), null);
 });
+
+// ---------- goals ----------
+import { goalPlan as gPlan, addGoalContribution as gAdd, removeGoalContribution as gUndo, goalAssigned as gAssigned, goalPct as gPct, cleanGoal as gClean, sanitizeState as gSan, createState as gMk } from '../js/store.js';
+const mkGoal = (o = {}) => ({ id: '44444444-4444-4444-8444-444444444444', name: 'Phone', target: 1000, start: '2026-12-01', end: '2026-12-10', note: '', contributions: [], updatedAt: 1, ...o });
+const withGoal = (g) => ({ ...gMk(), goals: [g] });
+
+test('goal splits the target into daily payments, rounding up', () => {
+  const p = gPlan(mkGoal(), '2026-12-01');
+  assert.equal(p.days, 10);
+  assert.equal(p.daily, 100);
+  assert.equal(p.dueToday, 100);
+  assert.equal(p.daysLeft, 10);
+  assert.equal(gPlan(mkGoal({ target: 1001 }), '2026-12-01').daily, 101);
+});
+
+test('missed days roll into what is due today', () => {
+  let st = withGoal(mkGoal());
+  st = gAdd(st, st.goals[0].id, { amount: 100, date: '2026-12-01' });
+  const p = gPlan(st.goals[0], '2026-12-04');
+  assert.equal(p.shouldHave, 400);
+  assert.equal(p.dueToday, 300);
+  assert.equal(p.status, 'behind');
+  assert.equal(gPlan(st.goals[0], '2026-12-01').dueToday, 0);
+  assert.equal(gPlan(st.goals[0], '2026-12-01').status, 'ontrack');
+  assert.equal(gPlan(st.goals[0], '2026-12-02').dueToday, 100);
+});
+
+test('goal status: upcoming, ahead, done, ended', () => {
+  assert.equal(gPlan(mkGoal(), '2026-11-20').status, 'upcoming');
+  assert.equal(gPlan(mkGoal(), '2026-11-20').dueToday, 0);
+  let st = withGoal(mkGoal());
+  st = gAdd(st, st.goals[0].id, { amount: 300, date: '2026-12-01' });
+  assert.equal(gPlan(st.goals[0], '2026-12-01').status, 'ahead');
+  st = gAdd(st, st.goals[0].id, { amount: 5000, date: '2026-12-02' }); // capped at what is left
+  assert.equal(gAssigned(st), 1000);
+  assert.equal(gPlan(st.goals[0], '2026-12-02').status, 'done');
+  assert.equal(gPct(st.goals[0]), 100);
+  assert.equal(gPlan(mkGoal(), '2026-12-20').status, 'ended');
+});
+
+test('removing a payment frees the assigned money', () => {
+  let st = withGoal(mkGoal());
+  st = gAdd(st, st.goals[0].id, { amount: 250, date: '2026-12-01' });
+  assert.equal(gAssigned(st), 250);
+  st = gUndo(st, st.goals[0].id, st.goals[0].contributions[0].id);
+  assert.equal(gAssigned(st), 0);
+});
+
+test('goals survive sanitize and bad ones are dropped', () => {
+  assert.equal(gSan(JSON.parse(JSON.stringify(withGoal(mkGoal())))).goals.length, 1);
+  assert.equal(gClean(mkGoal({ end: '2026-11-01' })), null);
+  assert.equal(gClean(mkGoal({ target: 0 })), null);
+});

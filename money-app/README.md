@@ -210,3 +210,10 @@ The arrows (balance card, deck, month switcher) and the + button now use drawn i
 - "Due soon" card on Home, a notification once per day per bill (tap opens Bills), and an app badge where supported.
 - Notifications work while the app is open or running in the background; there is no push server on static hosting, so nothing fires while it is fully closed.
 - **Run the updated `supabase/schema.sql` once** to create the `recurring` table (until then bills stay on the device and a note shows under the sync line).
+
+## v49: Saving goals
+
+- New **Goals** page: set an amount and a start and end date; the app splits it into a daily payment (rounded up) and shows the percentage achieved, days left, what you should have saved by today, whether you are ahead or behind, and what to save per day from now on.
+- Missed days roll into "today you should save". One tap adds today's amount; "Other amount" adds any amount. Each payment can be removed.
+- The top of the page shows your **total balance after assigned money**. Money added to goals is set aside (nothing moves between accounts) and is also reminded in the bell.
+- **Run the updated `supabase/schema.sql` once** to create the `goals` table.
