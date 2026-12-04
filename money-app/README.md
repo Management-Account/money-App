@@ -217,3 +217,10 @@ The arrows (balance card, deck, month switcher) and the + button now use drawn i
 - Missed days roll into "today you should save". One tap adds today's amount; "Other amount" adds any amount. Each payment can be removed.
 - The top of the page shows your **total balance after assigned money**. Money added to goals is set aside (nothing moves between accounts) and is also reminded in the bell.
 - **Run the updated `supabase/schema.sql` once** to create the `goals` table.
+
+## v50: Goals update
+
+- Each goal payment is made **from an account you pick**; that account's free balance is checked and the money is set aside in it.
+- New goals choose a **payment plan**: daily, weekly, or every N days. The amount per payment is the target divided by the number of payments (rounded up).
+- The Goals page lists your accounts with their **balance after assigned money**, and the "Achieved" tile became **Behind by** (the total you are behind across all goals).
+- **Run the updated `supabase/schema.sql` again** (it adds an `every` column to `goals`).

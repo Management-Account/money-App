@@ -827,3 +827,27 @@ test('goals survive sanitize and bad ones are dropped', () => {
   assert.equal(gClean(mkGoal({ end: '2026-11-01' })), null);
   assert.equal(gClean(mkGoal({ target: 0 })), null);
 });
+
+test('weekly and custom goal plans split into payments every N days', () => {
+  const wk = mkGoal({ target: 1000, start: '2026-12-01', end: '2026-12-28', every: 7 }); // 28 days = 4 weekly payments
+  const p = gPlan(wk, '2026-12-01');
+  assert.equal(p.periods, 4);
+  assert.equal(p.pay, 250);
+  assert.equal(p.dueToday, 250);
+  assert.equal(gPlan({ ...wk, contributions: [{ id: 'a', date: '2026-12-01', amount: 250 }] }, '2026-12-05').dueToday, 0);
+  assert.equal(gPlan({ ...wk, contributions: [{ id: 'a', date: '2026-12-01', amount: 250 }] }, '2026-12-05').nextOn, '2026-12-08');
+  assert.equal(gPlan(wk, '2026-12-09').dueToday, 500); // week 1 missed + week 2 due
+  const c = gPlan(mkGoal({ target: 1000, start: '2026-12-01', end: '2026-12-10', every: 3 }), '2026-12-01'); // 10 days / 3 = 4 payments
+  assert.equal(c.periods, 4);
+  assert.equal(c.pay, 250);
+});
+
+test('goal payments record the account and are set aside per account', async () => {
+  const { goalAssignedByAccount } = await import('../js/store.js');
+  const acc = '22222222-2222-4222-8222-222222222222';
+  let st = withGoal(mkGoal());
+  st = { ...st, accounts: ups(st.accounts, { id: acc, name: 'Bank', opening: 0 }) };
+  st = gAdd(st, st.goals[0].id, { amount: 300, date: '2026-12-01', accountId: acc });
+  assert.equal(st.goals[0].contributions[0].accountId, acc);
+  assert.equal(goalAssignedByAccount(st).get(acc), 300);
+});

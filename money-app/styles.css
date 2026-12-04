@@ -1215,3 +1215,11 @@ button.fam-row:hover, .fam-row[aria-current="true"] { border-color: var(--accent
 .goal-preview b { color: var(--text); }
 .goal .debt-hist li { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .goal .debt-hist li span { flex: 1; min-width: 0; }
+
+.goal-accts { padding: 6px 14px; }
+.goal-acct { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line, rgba(128,128,128,.2)); }
+.goal-acct:last-child { border-bottom: 0; }
+.goal-acct-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.goal-acct-name b { overflow-wrap: anywhere; }
+.goal-acct-name small { color: var(--muted); font-size: .78rem; }
+.goal-acct > b { white-space: nowrap; }

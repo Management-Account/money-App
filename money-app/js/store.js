@@ -619,9 +619,10 @@ export function cleanGoal(g) {
   if (!name || !isValidDate(g.start) || !isValidDate(g.end) || g.end < g.start) return null;
   const contributions = (Array.isArray(g.contributions) ? g.contributions : [])
     .filter((c) => c && Number.isSafeInteger(c.amount) && c.amount > 0 && isValidDate(c.date))
-    .map((c) => ({ id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : uid(), date: c.date, amount: c.amount, note: typeof c.note === 'string' ? c.note.slice(0, 120) : '' }));
+    .map((c) => ({ id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : uid(), date: c.date, amount: c.amount, accountId: UUIDISH(c.accountId) ? c.accountId : '', note: typeof c.note === 'string' ? c.note.slice(0, 120) : '' }));
   return {
     id: g.id, name, target: g.target, start: g.start, end: g.end,
+    every: Number.isSafeInteger(g.every) && g.every >= 1 && g.every <= 365 ? g.every : 1,
     note: typeof g.note === 'string' ? g.note.slice(0, 200) : '',
     contributions,
     updatedAt: Number.isFinite(g.updatedAt) ? g.updatedAt : 0,
@@ -634,15 +635,18 @@ export const goalRemaining = (g) => Math.max(0, g.target - goalSaved(g));
 export const goalPct = (g) => Math.min(100, Math.floor((goalSaved(g) * 100) / g.target));
 export const goalAssigned = (state) => live(state.goals || []).reduce((n, g) => n + goalSaved(g), 0);
 
-// The plan: the target split evenly over every day from start to end (both included).
+// The plan: the target split evenly into payments from start to end (both included). `every` is the gap in days between
+// payments: 1 = daily, 7 = weekly, or any custom number of days. A payment becomes due on the first day of its period.
 export function goalPlan(g, today = todayStr()) {
+  const every = Math.max(1, g.every || 1);
   const days = daysBetween(g.start, g.end) + 1;
-  const daily = Math.ceil(g.target / days);
+  const periods = Math.ceil(days / every);
+  const pay = Math.ceil(g.target / periods);
   const saved = goalSaved(g), remaining = goalRemaining(g);
   const started = today >= g.start;
-  const elapsed = !started ? 0 : Math.min(days, daysBetween(g.start, today) + 1); // days that should have been paid, today included
+  const elapsed = !started ? 0 : Math.min(periods, Math.floor(daysBetween(g.start, today) / every) + 1); // payments that should be made by today
   const daysLeft = today > g.end ? 0 : Math.max(0, daysBetween(today < g.start ? g.start : today, g.end) + 1);
-  const shouldHave = Math.min(g.target, daily * elapsed);
+  const shouldHave = Math.min(g.target, pay * elapsed);
   const dueToday = remaining > 0 && started && today <= g.end ? Math.min(remaining, Math.max(0, shouldHave - saved)) : 0;
   const paidToday = (g.contributions || []).filter((c) => c.date === today).reduce((n, c) => n + c.amount, 0);
   const diff = saved - shouldHave; // + ahead, - behind
@@ -650,12 +654,21 @@ export function goalPlan(g, today = todayStr()) {
   if (remaining === 0) status = 'done';
   else if (!started) status = 'upcoming';
   else if (today > g.end) status = 'ended';
-  else if (diff < 0 && dueToday > daily) status = 'behind';
-  else if (diff >= daily) status = 'ahead';
+  else if (diff < 0 && dueToday > pay) status = 'behind';
+  else if (diff >= pay) status = 'ahead';
+  const nextOn = remaining > 0 && elapsed < periods ? addDays(g.start, elapsed * every) : '';
   return {
-    days, daily, saved, remaining, elapsed, daysLeft, shouldHave, dueToday, paidToday, diff, status,
+    days, every, periods, pay, daily: pay, saved, remaining, elapsed, daysLeft, shouldHave, dueToday, paidToday, diff, status, nextOn,
+    behindBy: remaining > 0 && started ? Math.max(0, shouldHave - saved) : 0,
     perDayNow: daysLeft > 0 ? Math.ceil(remaining / daysLeft) : remaining,
   };
+}
+
+// Money set aside in each account (payments made from it).
+export function goalAssignedByAccount(state) {
+  const m = new Map();
+  for (const g of live(state.goals || [])) for (const c of g.contributions) if (c.accountId) m.set(c.accountId, (m.get(c.accountId) || 0) + c.amount);
+  return m;
 }
 
 export function addGoalContribution(state, goalId, c) {
@@ -663,7 +676,8 @@ export function addGoalContribution(state, goalId, c) {
   if (!g || !Number.isSafeInteger(c.amount) || c.amount <= 0 || !isValidDate(c.date)) return state;
   const amount = Math.min(c.amount, goalRemaining(g));
   if (amount <= 0) return state;
-  return { ...state, goals: upsert(state.goals, { ...g, contributions: [...g.contributions, { id: uid(), date: c.date, amount, note: (c.note || '').slice(0, 120) }] }) };
+  const acc = (state.accounts || []).find((a) => a.id === c.accountId && !a.deleted);
+  return { ...state, goals: upsert(state.goals, { ...g, contributions: [...g.contributions, { id: uid(), date: c.date, amount, accountId: acc ? acc.id : '', note: (c.note || '').slice(0, 120) }] }) };
 }
 
 export function removeGoalContribution(state, goalId, contributionId) {

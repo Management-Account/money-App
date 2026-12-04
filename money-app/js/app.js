@@ -8,7 +8,7 @@ import {
   mergeState, sanitizeState, summarize, toCSV, importCSV, isValidDate, monthsEnding, addDays, daysBetween, unitFor, rangeSeries, balanceBeforeDate, categoryTotalsRange, validLogo,
   toMinorSigned, flow, liveAccounts, fallbackAccountId, accountIdOf, accountSummaries, removeAccount, FEE_CAT, FEE_NAME, isTransferTx, transferLegs, netWorthSeries,
   debtPaid, debtRemaining, debtSettled, debtTotals, addDebtPayment, removeDebtPayment, removeDebt, paymentOfTx, linkDebtTransactions,
-  goalPlan, goalSaved, goalRemaining, goalPct, goalAssigned, addGoalContribution, removeGoalContribution, removeGoal,
+  goalPlan, goalSaved, goalRemaining, goalPct, goalAssigned, goalAssignedByAccount, addGoalContribution, removeGoalContribution, removeGoal,
   runAutoRecurring, dueItems, payRecurring, skipRecurring, removeRecurring, nextDate, occurrenceDate,
 } from './store.js';
 import { getCurrencies } from './currencies.js';
@@ -2077,32 +2077,35 @@ function goalCard(g) {
   const fmt = (d) => fmtDay(d, { day: 'numeric', month: 'short', year: 'numeric' });
   const hist = g.contributions.slice().sort((a, b) => b.date.localeCompare(a.date));
   const stat = (k, v, cls = '') => `<div class="goal-stat"><small>${k}</small><b class="${cls}">${esc(v)}</b></div>`;
+  const unit = p.every === 1 ? 'Daily' : p.every === 7 ? 'Weekly' : `Every ${p.every} days`;
+  const accNm = (id) => accNameOf(id);
   const diffTxt = p.status === 'upcoming' ? 'Not started' : p.diff === 0 ? 'Exactly on plan' : p.diff > 0 ? `${money(p.diff)} ahead` : `${money(-p.diff)} behind`;
   return `<article class="card goal ${p.status === 'done' ? 'done' : ''}" aria-label="${esc(g.name)}">
     <div class="goal-top">
-      <div class="goal-who"><b>${esc(g.name)}</b><small>${esc(fmt(g.start))} → ${esc(fmt(g.end))} · ${p.days} day${p.days === 1 ? '' : 's'}</small>${g.note ? `<small>${esc(g.note)}</small>` : ''}</div>
+      <div class="goal-who"><b>${esc(g.name)}</b><small>${esc(fmt(g.start))} → ${esc(fmt(g.end))} · ${p.days} day${p.days === 1 ? '' : 's'} · ${esc(unit.toLowerCase())} payments</small>${g.note ? `<small>${esc(g.note)}</small>` : ''}</div>
       <span class="chip ${stCls === 'income' ? 'on' : ''} goal-chip ${stCls}">${esc(stLabel)}</span>
     </div>
     <div class="goal-big"><b>${esc(money(p.saved))}</b><span>of ${esc(money(g.target))}</span><em>${pct}%</em></div>
     <div class="bar goal-bar" style="--c:${p.status === 'behind' || p.status === 'ended' ? 'var(--expense)' : 'var(--income)'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(g.name)}: ${pct}% saved"><span style="width:${pct}%"></span></div>
     <div class="goal-stats">
-      ${stat('Daily payment', money(p.daily))}
+      ${stat(`${unit} payment`, money(p.pay))}
       ${stat('Remaining', money(p.remaining))}
       ${stat('Days left', p.status === 'upcoming' ? `${p.days} (starts ${fmtDay(g.start, { day: 'numeric', month: 'short' })})` : String(p.daysLeft))}
       ${stat('Plan so far', diffTxt, p.diff < 0 && p.status !== 'upcoming' ? 'expense' : p.diff > 0 ? 'income' : '')}
       ${stat('Should have by today', money(p.shouldHave))}
       ${stat('Needed per day now', p.remaining ? money(p.perDayNow) : '—')}
+      ${p.nextOn && !p.dueToday ? stat('Next payment', fmtDay(p.nextOn, { day: 'numeric', month: 'short' })) : ''}
     </div>
     ${p.status === 'done' ? '<div class="goal-today ok">You reached this goal. Well done!</div>'
-      : p.dueToday > 0 ? `<div class="goal-today">Today you should save <b>${esc(money(p.dueToday))}</b>${p.dueToday > p.daily ? ` <small>(includes ${esc(money(p.dueToday - p.daily))} you missed)</small>` : ''}</div>`
+      : p.dueToday > 0 ? `<div class="goal-today">Today you should save <b>${esc(money(p.dueToday))}</b>${p.dueToday > p.pay ? ` <small>(includes ${esc(money(p.dueToday - p.pay))} you missed)</small>` : ''}</div>`
       : p.status === 'ended' ? '<div class="goal-today bad">The end date has passed. You can still add money or edit the dates.</div>'
-      : p.status === 'upcoming' ? '' : '<div class="goal-today ok">Today’s saving is done.</div>'}
+      : p.status === 'upcoming' ? '' : `<div class="goal-today ok">${p.every === 1 ? 'Today’s saving is done.' : 'This period’s saving is done.'}</div>`}
     <div class="btns goal-btns">
-      ${p.remaining ? `<button class="btn primary" data-action="goal-add" data-id="${esc(g.id)}"${p.dueToday ? ` data-amt="${p.dueToday}"` : ''}>${p.dueToday ? `Add today’s ${esc(money(p.dueToday))}` : 'Add money'}</button>` : ''}
+      ${p.remaining ? `<button class="btn primary" data-action="goal-add" data-id="${esc(g.id)}"${p.dueToday ? ` data-amt="${p.dueToday}"` : ''}>${p.dueToday ? `Pay ${esc(money(p.dueToday))}` : 'Add money'}</button>` : ''}
       ${p.remaining && p.dueToday ? `<button class="btn" data-action="goal-add" data-id="${esc(g.id)}">Other amount</button>` : ''}
       <button class="btn" data-action="goal-edit" data-id="${esc(g.id)}">Edit</button>
     </div>
-    ${hist.length ? `<details class="debt-hist"><summary>${hist.length} payment${hist.length === 1 ? '' : 's'}</summary><ul>${hist.map((c) => `<li><span>${esc(fmtDay(c.date, { day: 'numeric', month: 'short', year: 'numeric' }))}${c.note ? ` · ${esc(c.note)}` : ''}</span><b>${esc(money(c.amount))}</b><button class="link" data-action="goal-undo" data-id="${esc(g.id)}" data-cid="${esc(c.id)}" aria-label="Remove this payment">Remove</button></li>`).join('')}</ul></details>` : ''}
+    ${hist.length ? `<details class="debt-hist"><summary>${hist.length} payment${hist.length === 1 ? '' : 's'}</summary><ul>${hist.map((c) => `<li><span>${esc(fmtDay(c.date, { day: 'numeric', month: 'short', year: 'numeric' }))}${c.accountId && accNm(c.accountId) ? ` · ${esc(accNm(c.accountId))}` : ''}${c.note ? ` · ${esc(c.note)}` : ''}</span><b>${esc(money(c.amount))}</b><button class="link" data-action="goal-undo" data-id="${esc(g.id)}" data-cid="${esc(c.id)}" aria-label="Remove this payment">Remove</button></li>`).join('')}</ul></details>` : ''}
   </article>`;
 }
 
@@ -2113,7 +2116,9 @@ function viewGoals() {
   const goals = live(state.goals || []);
   const sorted = goals.slice().sort((a, b) => Number(goalRemaining(a) === 0) - Number(goalRemaining(b) === 0) || a.end.localeCompare(b.end));
   const target = goals.reduce((n, g) => n + g.target, 0);
-  const overall = target ? Math.floor((assigned * 100) / target) : 0;
+  const behind = goals.reduce((n, g) => n + goalPlan(g).behindBy, 0);
+  const nBehind = goals.filter((g) => goalPlan(g).behindBy > 0).length;
+  const byAcc = goalAssignedByAccount(state);
   const tile = (label, value, sub, cls) => `<div class="card tile"><div class="label">${label}</div><div class="value ${cls}">${esc(value)}</div><div class="sub">${esc(sub)}</div></div>`;
   return `<h1>Savings goals</h1>
     <section class="card goal-hero" aria-label="Balance after goals">
@@ -2123,8 +2128,10 @@ function viewGoals() {
     </section>
     <div class="tiles two" style="margin-top:14px">
       ${tile('Saved so far', money(assigned), target ? `of ${money(target)} in ${goals.length} goal${goals.length === 1 ? '' : 's'}` : 'no goals yet', assigned ? 'income' : '')}
-      ${tile('Achieved', `${overall}%`, `${goals.filter((g) => goalRemaining(g) === 0).length} of ${goals.length} reached`, '')}
+      ${tile('Behind by', money(behind), behind ? `across ${nBehind} goal${nBehind === 1 ? '' : 's'}` : goals.length ? 'all goals on plan' : 'no goals yet', behind ? 'expense' : 'income')}
     </div>
+    <h2 class="sect">My accounts after goals</h2>
+    <div class="card goal-accts">${w.accounts.length ? w.accounts.map((a) => { const as = byAcc.get(a.id) || 0; return `<div class="goal-acct">${acctIcon(a)}<span class="goal-acct-name"><b>${esc(a.name)}</b><small>${as ? `${esc(money(a.balance))} \u2212 ${esc(money(as))} set aside` : 'nothing set aside'}</small></span><b class="${a.balance - as < 0 ? 'expense' : ''}">${esc(money(a.balance - as))}</b></div>`; }).join('') : '<p class="hint" style="margin:0">No accounts yet.</p>'}</div>
     <div class="btns" style="margin:14px 0"><button class="btn primary" data-action="goal-new">New goal</button></div>
     ${sorted.length ? `<div class="goals">${sorted.map(goalCard).join('')}</div>` : '<div class="card empty">No goals yet. Tap "New goal", set the amount and the start and end dates, and the app splits it into a daily payment.</div>'}
     <p class="hint">Money you add to a goal is set aside: it is taken off the balance at the top but stays in your accounts, so nothing moves between them. Remove a payment to free the money again.</p>`;
@@ -2132,7 +2139,8 @@ function viewGoals() {
 
 function openGoalDialog(id) {
   const ex = id ? live(state.goals || []).find((g) => g.id === id) : null;
-  const g = ex || { id: uid(), name: '', target: 0, start: todayStr(), end: '', note: '', contributions: [] };
+  const g = ex || { id: uid(), name: '', target: 0, start: todayStr(), end: '', every: 1, note: '', contributions: [] };
+  const method = g.every === 1 ? 'daily' : g.every === 7 ? 'weekly' : 'custom';
   const saved = goalSaved(g);
   openDialog(
     `<form>
@@ -2141,6 +2149,12 @@ function openGoalDialog(id) {
       <div class="field"><label for="g-target">Amount to save</label><input type="text" id="g-target" name="target" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${ex ? esc(fromMinor(g.target)) : ''}">${saved ? `<span class="hint">Already ${esc(money(saved))} saved. The amount cannot go below that.</span>` : ''}</div>
       <div class="field"><label for="g-start">Start date</label><input type="date" id="g-start" name="start" value="${esc(g.start)}"></div>
       <div class="field"><label for="g-end">End date</label><input type="date" id="g-end" name="end" value="${esc(g.end)}"></div>
+      <div class="field"><label>How do you want to pay?</label>
+        <div class="seg" role="radiogroup" aria-label="Payment plan">
+          <label><input type="radio" name="method" value="daily" ${method === 'daily' ? 'checked' : ''}>Daily</label>
+          <label><input type="radio" name="method" value="weekly" ${method === 'weekly' ? 'checked' : ''}>Weekly</label>
+          <label><input type="radio" name="method" value="custom" ${method === 'custom' ? 'checked' : ''}>Custom</label></div></div>
+      <div class="field" id="g-every-row" ${method === 'custom' ? '' : 'hidden'}><label for="g-every">Pay every how many days?</label><input type="number" id="g-every" name="every" min="1" max="365" inputmode="numeric" value="${g.every}"></div>
       <div class="goal-preview" id="g-prev" aria-live="polite"></div>
       <div class="field"><label for="g-note">Note (optional)</label><input type="text" id="g-note" name="note" maxlength="140" autocomplete="off" value="${esc(g.note)}"></div>
       <div class="error" role="alert"></div>
@@ -2152,10 +2166,13 @@ function openGoalDialog(id) {
         const upd = () => {
           const t = toMinor(form.target.value || ''), a = form.start.value, b = form.end.value;
           const el = form.querySelector('#g-prev');
+          const m = form.querySelector('[name=method]:checked').value;
+          form.querySelector('#g-every-row').hidden = m !== 'custom';
+          const ev = m === 'daily' ? 1 : m === 'weekly' ? 7 : Math.max(1, Math.min(365, parseInt(form.every.value, 10) || 1));
           if (Number.isFinite(t) && t > 0 && isValidDate(a) && isValidDate(b) && b >= a) {
-            const days = daysBetween(a, b) + 1;
-            el.innerHTML = `<b>${esc(money(Math.ceil(t / days)))}</b> a day for ${days} day${days === 1 ? '' : 's'}`;
-          } else el.textContent = 'Set the amount and both dates to see your daily payment.';
+            const days = daysBetween(a, b) + 1, n = Math.ceil(days / ev);
+            el.innerHTML = `<b>${esc(money(Math.ceil(t / n)))}</b> ${ev === 1 ? 'every day' : ev === 7 ? 'every week' : `every ${ev} days`} \u00b7 ${n} payment${n === 1 ? '' : 's'} over ${days} day${days === 1 ? '' : 's'}`;
+          } else el.textContent = 'Set the amount and both dates to see your payment.';
         };
         form.addEventListener('input', upd);
         upd();
@@ -2169,7 +2186,10 @@ function openGoalDialog(id) {
         const start = fd.get('start'), end = fd.get('end');
         if (!isValidDate(start) || !isValidDate(end)) return 'Pick both a start date and an end date.';
         if (end < start) return 'The end date must be on or after the start date.';
-        state = { ...state, goals: upsert(state.goals || [], { ...g, name, target, start, end, note: (fd.get('note') || '').trim() }) };
+        const mth = fd.get('method');
+        const every = mth === 'daily' ? 1 : mth === 'weekly' ? 7 : parseInt(fd.get('every'), 10);
+        if (!Number.isSafeInteger(every) || every < 1 || every > 365) return 'Enter how many days between payments (1 to 365).';
+        state = { ...state, goals: upsert(state.goals || [], { ...g, name, target, start, end, every, note: (fd.get('note') || '').trim() }) };
         save(); render(); scheduleSync();
         toast('Saved');
       },
@@ -2186,27 +2206,41 @@ function openGoalAddDialog(id, suggested) {
   if (!g) return;
   const p = goalPlan(g);
   if (!p.remaining) return;
-  const free = accountSummaries(state).total - goalAssigned(state);
+  const sums = accountSummaries(state);
+  const byAcc = goalAssignedByAccount(state);
+  const freeOf = (aid) => (sums.accounts.find((a) => a.id === aid)?.balance || 0) - (byAcc.get(aid) || 0);
+  const last = [...g.contributions].reverse().find((c) => c.accountId && liveAccounts(state).some((a) => a.id === c.accountId));
+  const pre = last?.accountId || (liveAccounts(state).some((a) => a.id === ui.lastAccount) ? ui.lastAccount : fallbackAccountId(state));
   const amt = Math.min(suggested || p.dueToday || p.daily, p.remaining);
   openDialog(
     `<form>
       <h3>Add to ${esc(g.name)}</h3>
-      <p class="hint" style="margin-top:0">${esc(money(p.remaining))} left to save · ${esc(money(free))} free to assign</p>
+      <p class="hint" style="margin-top:0">${esc(money(p.remaining))} left to save</p>
       <div class="field"><label for="ga-amt">Amount</label><input type="text" id="ga-amt" name="amount" inputmode="decimal" autocomplete="off" value="${esc(fromMinor(amt))}"></div>
+      <div class="field"><label for="ga-acc">Pay from</label><select id="ga-acc" name="account">${walletOptions(pre)}</select><span class="hint" id="ga-free"></span></div>
       <div class="field"><label for="ga-date">Date</label><input type="date" id="ga-date" name="date" value="${esc(todayStr())}"></div>
       <div class="field"><label for="ga-note">Note (optional)</label><input type="text" id="ga-note" name="note" maxlength="100" autocomplete="off"></div>
       <div class="error" role="alert"></div>
       <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Add</button></div>
     </form>`,
     {
+      onOpen(form) {
+        const upd = () => { form.querySelector('#ga-free').textContent = `${money(Math.max(0, freeOf(form.account.value)))} free in this account after goals. The money stays there, set aside.`; };
+        form.account.addEventListener('change', upd);
+        upd();
+      },
       onSubmit(fd) {
         const amount = toMinor(fd.get('amount') || '');
         if (!Number.isFinite(amount) || amount <= 0) return 'Enter an amount.';
+        const accountId = fd.get('account') || '';
+        if (!liveAccounts(state).some((a) => a.id === accountId)) return 'Pick the account you are paying from.';
+        const free = freeOf(accountId);
         if (amount > p.remaining) return `Only ${money(p.remaining)} is left to reach this goal.`;
-        if (amount > free) return `You only have ${money(Math.max(0, free))} free to set aside.`;
+        if (amount > free) return `This account only has ${money(Math.max(0, free))} free after goals. Pick another account or a smaller amount.`;
         const date = fd.get('date');
         if (!isValidDate(date)) return 'Pick a valid date.';
-        setState(addGoalContribution(state, id, { amount, date, note: (fd.get('note') || '').trim() }));
+        ui.lastAccount = accountId;
+        setState(addGoalContribution(state, id, { amount, accountId, date, note: (fd.get('note') || '').trim() }));
         toast(goalRemaining(live(state.goals).find((x) => x.id === id)) === 0 ? 'Goal reached!' : 'Added');
       },
     },

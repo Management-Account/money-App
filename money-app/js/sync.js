@@ -257,11 +257,11 @@ const toRec = (r) => ({
   updated_at: r.updatedAt || 0, deleted: !!r.deleted,
 });
 const fromGoal = (r) => ({
-  id: r.id, name: r.name, target: Number(r.target) || 0, start: r.start_date || '', end: r.end_date || '', note: r.note || '',
+  id: r.id, name: r.name, target: Number(r.target) || 0, start: r.start_date || '', end: r.end_date || '', every: Number(r.every) || 1, note: r.note || '',
   contributions: Array.isArray(r.contributions) ? r.contributions : [], updatedAt: Number(r.updated_at) || 0, ...(r.deleted ? { deleted: true } : {}),
 });
 const toGoal = (g) => ({
-  id: g.id, name: g.name, target: g.target, start_date: g.start, end_date: g.end, note: g.note || '', contributions: g.contributions || [],
+  id: g.id, name: g.name, target: g.target, start_date: g.start, end_date: g.end, every: g.every || 1, note: g.note || '', contributions: g.contributions || [],
   updated_at: g.updatedAt || 0, deleted: !!g.deleted,
 });
 export const recurringTableMissing = { value: false };
